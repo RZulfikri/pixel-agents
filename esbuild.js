@@ -28,21 +28,18 @@ function copyAssets() {
 
 /**
  * Bundle hook scripts (TypeScript) to dist/hooks via esbuild.
- * Produces a self-contained CJS file with shebang for Claude Code to execute.
+ * Produces self-contained CJS files with shebang for CLI tools to execute.
  */
 function buildHooks() {
-  const entry = path.join(
-    __dirname,
-    'server',
-    'src',
-    'providers',
-    'file',
-    'hooks',
-    'claude-hook.ts',
-  );
-  if (!fs.existsSync(entry)) return;
+  const hooksDir = path.join(__dirname, 'server', 'src', 'providers', 'hook');
+  const entries = [
+    path.join(hooksDir, 'claude', 'hooks', 'claude-hook.ts'),
+    path.join(hooksDir, 'kimi', 'hooks', 'kimi-hook.ts'),
+  ];
+  const existingEntries = entries.filter((e) => fs.existsSync(e));
+  if (existingEntries.length === 0) return;
   require('esbuild').buildSync({
-    entryPoints: [entry],
+    entryPoints: existingEntries,
     bundle: true,
     platform: 'node',
     target: 'node18',

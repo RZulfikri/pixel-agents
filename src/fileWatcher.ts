@@ -38,7 +38,7 @@ import {
 } from '../server/src/constants.js';
 import type { TeamProvider } from '../server/src/teamProvider.js';
 import { removeAgent } from './agentManager.js';
-import { TERMINAL_NAME_PREFIX } from './constants.js';
+import { KIMI_TERMINAL_PREFIX, TERMINAL_NAME_PREFIX } from './constants.js';
 import { cancelPermissionTimer, cancelWaitingTimer, clearAgentActivity } from './timerManager.js';
 import { processTranscriptLine } from './transcriptParser.js';
 import type { AgentState } from './types.js';
@@ -370,9 +370,11 @@ function scanForNewJsonlFiles(
     // Non-adopted files stay OUT of knownJsonlFiles so the per-agent /clear
     // check can find them when the idle check passes (up to 5s later).
 
-    // Try to adopt the focused terminal (only if it's a Claude-named terminal)
+    // Try to adopt the focused terminal (only if it's a Claude-named or Kimi-named terminal)
     const activeTerminal = vscode.window.activeTerminal;
-    if (activeTerminal && activeTerminal.name.startsWith(TERMINAL_NAME_PREFIX)) {
+    const isKnownTerminal = (name: string) =>
+      name.startsWith(TERMINAL_NAME_PREFIX) || name.startsWith(KIMI_TERMINAL_PREFIX);
+    if (activeTerminal && isKnownTerminal(activeTerminal.name)) {
       let owned = false;
       for (const agent of agents.values()) {
         if (agent.terminalRef === activeTerminal) {
@@ -398,10 +400,10 @@ function scanForNewJsonlFiles(
         );
       } else {
         // Active terminal is owned -- scan for untracked Claude-named terminals.
-        // Only adopt terminals with TERMINAL_NAME_PREFIX to avoid grabbing
+        // Only adopt terminals with known prefixes to avoid grabbing
         // pre-existing shells ("zsh", "bash") for /clear files.
         for (const terminal of vscode.window.terminals) {
-          if (!terminal.name.startsWith(TERMINAL_NAME_PREFIX)) continue;
+          if (!isKnownTerminal(terminal.name)) continue;
           let owned = false;
           for (const agent of agents.values()) {
             if (agent.terminalRef === terminal) {
@@ -859,6 +861,8 @@ export function adoptExternalSessionFromHook(
       webview,
       persistAgents,
       folderName,
+      sessionId,
+      transcriptPath?.includes('kimi') ? 'kimi' : undefined,
     );
 
     const adoptedAgent = [...agents.values()].find((a) => a.jsonlFile === transcriptPath);
@@ -927,6 +931,8 @@ function adoptExternalSession(
   webview: vscode.Webview | undefined,
   persistAgents: () => void,
   folderName?: string,
+  sessionId?: string,
+  providerId?: string,
 ): void {
   const id = nextAgentIdRef.current++;
   // Skip to end of file -- only show live activity going forward, not replay history
@@ -939,7 +945,7 @@ function adoptExternalSession(
   }
   const agent: AgentState = {
     id,
-    sessionId: path.basename(jsonlFile, '.jsonl'),
+    sessionId: sessionId ?? path.basename(jsonlFile, '.jsonl'),
     terminalRef: undefined,
     isExternal: true,
     projectDir,
@@ -962,6 +968,7 @@ function adoptExternalSession(
     folderName,
     inputTokens: 0,
     outputTokens: 0,
+    providerId,
   };
 
   agents.set(id, agent);

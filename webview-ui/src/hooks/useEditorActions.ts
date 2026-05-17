@@ -41,6 +41,7 @@ interface EditorActions {
   saveTimerRef: React.MutableRefObject<ReturnType<typeof setTimeout> | null>;
   setLastSavedLayout: (layout: OfficeLayout) => void;
   handleOpenClaude: () => void;
+  handleOpenKimi: () => void;
   handleToggleEditMode: () => void;
   handleToolChange: (tool: EditToolType) => void;
   handleTileTypeChange: (type: TileTypeVal) => void;
@@ -105,6 +106,10 @@ export function useEditorActions(
 
   const handleOpenClaude = useCallback(() => {
     vscode.postMessage({ type: 'openClaude' });
+  }, []);
+
+  const handleOpenKimi = useCallback(() => {
+    vscode.postMessage({ type: 'openKimi' });
   }, []);
 
   const handleToggleEditMode = useCallback(() => {
@@ -612,6 +617,7 @@ export function useEditorActions(
     saveTimerRef,
     setLastSavedLayout,
     handleOpenClaude,
+    handleOpenKimi,
     handleToggleEditMode,
     handleToolChange,
     handleTileTypeChange,

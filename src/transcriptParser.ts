@@ -21,18 +21,24 @@ import type { AgentState } from './types.js';
 
 const PERMISSION_EXEMPT_TOOLS = new Set(['Task', 'Agent', 'AskUserQuestion']);
 
-/** Hook provider: supplies formatToolStatus + team.extractTeamMetadataFromRecord.
- *  Registered once at startup via setHookProvider(). Functions below assume it's set. */
-let hookProvider: HookProvider | null = null;
+/** Hook providers: map of providerId → HookProvider.
+ *  Registered at startup via setHookProvider(). Functions below look up the correct
+ *  provider based on the agent's providerId field. */
+const hookProviders = new Map<string, HookProvider>();
 
-/** Register the HookProvider that owns CLI-specific formatting and team metadata extraction. */
+/** Register a HookProvider that owns CLI-specific formatting and team metadata extraction. */
 export function setHookProvider(provider: HookProvider): void {
-  hookProvider = provider;
+  hookProviders.set(provider.id, provider);
 }
 
-/** Format a tool status line. Delegates to the active HookProvider's formatToolStatus. */
-export function formatToolStatus(toolName: string, input: Record<string, unknown>): string {
-  if (hookProvider) return hookProvider.formatToolStatus(toolName, input);
+/** Format a tool status line. Delegates to the matching HookProvider's formatToolStatus. */
+export function formatToolStatus(
+  toolName: string,
+  input: Record<string, unknown>,
+  providerId?: string,
+): string {
+  const provider = providerId ? hookProviders.get(providerId) : hookProviders.values().next().value;
+  if (provider) return provider.formatToolStatus(toolName, input);
   // Fallback for bootstrapping / tests without a provider set.
   return defaultFormatToolStatus(toolName, input);
 }
@@ -98,13 +104,14 @@ export function processTranscriptLine(
   if (!agent) return;
   agent.lastDataAt = Date.now();
   agent.linesProcessed++;
+  const provider = agent.providerId ? hookProviders.get(agent.providerId) : undefined;
   try {
     const record = JSON.parse(line);
 
     // -- Agent Teams: extract team metadata via the active provider --
     // The provider reads its CLI's own field names (Claude: record.teamName + record.agentName).
     // Other CLIs would implement this differently or not at all.
-    const teamMeta = hookProvider?.team?.extractTeamMetadataFromRecord(record);
+    const teamMeta = provider?.team?.extractTeamMetadataFromRecord(record);
     if (teamMeta?.teamName && teamMeta.teamName !== agent.teamName) {
       agent.teamName = teamMeta.teamName;
       agent.agentName = teamMeta.agentName;
@@ -169,7 +176,7 @@ export function processTranscriptLine(
         for (const block of blocks) {
           if (block.type === 'tool_use' && block.id) {
             const toolName = block.name || '';
-            const status = formatToolStatus(toolName, block.input || {});
+            const status = formatToolStatus(toolName, block.input || {}, agent.providerId);
             console.log(
               `[Pixel Agents] JSONL: Agent ${agentId} - tool start: ${block.id} ${status}`,
             );
@@ -475,7 +482,7 @@ function processProgressRecord(
     for (const block of content) {
       if (block.type === 'tool_use' && block.id) {
         const toolName = block.name || '';
-        const status = formatToolStatus(toolName, block.input || {});
+        const status = formatToolStatus(toolName, block.input || {}, agent.providerId);
         console.log(
           `[Pixel Agents] Agent ${agentId} subagent tool start: ${block.id} ${status} (parent: ${parentToolId})`,
         );

@@ -77,6 +77,9 @@ export interface HookProvider {
     args: string[];
     env?: Record<string, string>;
   };
+  /** Resolve the transcript file path for a given session and cwd.
+   *  Used when the hook payload doesn't include a transcript_path field. */
+  resolveTranscriptPath?(sessionId: string, cwd: string): string | undefined;
 
   // ── Optional team/subagent extension (Agent Teams on Claude; empty for single-agent CLIs) ──
 

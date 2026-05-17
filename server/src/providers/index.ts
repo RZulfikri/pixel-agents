@@ -12,4 +12,6 @@
  */
 
 export { claudeProvider } from './hook/claude/claude.js';
-export { copyHookScript } from './hook/claude/claudeHookInstaller.js';
+export { copyHookScript as copyClaudeHookScript } from './hook/claude/claudeHookInstaller.js';
+export { kimiProvider } from './hook/kimi/kimi.js';
+export { copyHookScript as copyKimiHookScript } from './hook/kimi/kimiHookInstaller.js';

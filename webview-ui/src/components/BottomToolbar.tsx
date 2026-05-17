@@ -8,6 +8,7 @@ import { Dropdown, DropdownItem } from './ui/Dropdown.js';
 interface BottomToolbarProps {
   isEditMode: boolean;
   onOpenClaude: () => void;
+  onOpenKimi: () => void;
   onToggleEditMode: () => void;
   isSettingsOpen: boolean;
   onToggleSettings: () => void;
@@ -17,6 +18,7 @@ interface BottomToolbarProps {
 export function BottomToolbar({
   isEditMode,
   onOpenClaude,
+  onOpenKimi,
   onToggleEditMode,
   isSettingsOpen,
   onToggleSettings,
@@ -97,7 +99,14 @@ export function BottomToolbar({
               : 'bg-accent hover:bg-accent-bright'
           }
         >
-          + Agent
+          + Claude
+        </Button>
+        <Button
+          variant="accent"
+          onClick={onOpenKimi}
+          className="bg-accent hover:bg-accent-bright ml-2"
+        >
+          + Kimi
         </Button>
         <Dropdown isOpen={isBypassMenuOpen}>
           <DropdownItem onClick={() => handleBypassSelect(true)}>

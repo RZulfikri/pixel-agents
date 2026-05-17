@@ -60,7 +60,7 @@ describe('HookEventHandler', () => {
       waitingTimers,
       permissionTimers,
       () => mockWebview as unknown as import('vscode').Webview,
-      claudeProvider,
+      new Map([['claude', claudeProvider]]),
     );
   });
 

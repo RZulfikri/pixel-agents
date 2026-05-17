@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -5,6 +6,7 @@ import * as vscode from 'vscode';
 
 import { JSONL_POLL_INTERVAL_MS } from '../server/src/constants.js';
 import {
+  KIMI_TERMINAL_PREFIX,
   TERMINAL_NAME_PREFIX,
   WORKSPACE_KEY_AGENT_SEATS,
   WORKSPACE_KEY_AGENTS,
@@ -234,6 +236,131 @@ export async function launchNewTerminal(
         } catch {
           /* ignore scan errors */
         }
+      }
+    } catch {
+      /* file may not exist yet */
+    }
+  }, JSONL_POLL_INTERVAL_MS);
+  jsonlPollTimers.set(id, pollTimer);
+}
+
+// ── Kimi Code CLI launcher ──
+
+export async function launchKimiTerminal(
+  nextAgentIdRef: { current: number },
+  nextTerminalIndexRef: { current: number },
+  agents: Map<number, AgentState>,
+  activeAgentIdRef: { current: number | null },
+  knownJsonlFiles: Set<string>,
+  fileWatchers: Map<number, fs.FSWatcher>,
+  pollingTimers: Map<number, ReturnType<typeof setInterval>>,
+  waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
+  permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
+  jsonlPollTimers: Map<number, ReturnType<typeof setInterval>>,
+  projectScanTimerRef: { current: ReturnType<typeof setInterval> | null },
+  webview: vscode.Webview | undefined,
+  persistAgents: () => void,
+  folderPath?: string,
+): Promise<void> {
+  const folders = vscode.workspace.workspaceFolders;
+  const cwd = folderPath || folders?.[0]?.uri.fsPath || os.homedir();
+  const isMultiRoot = !!(folders && folders.length > 1);
+  const idx = nextTerminalIndexRef.current++;
+  const terminal = vscode.window.createTerminal({
+    name: `${KIMI_TERMINAL_PREFIX} #${idx}`,
+    cwd,
+  });
+  terminal.show();
+
+  const sessionId = crypto.randomUUID();
+  terminal.sendText(`kimi --session ${sessionId}`);
+
+  // Kimi stores sessions at ~/.kimi/sessions/<md5>/<sessionId>/wire.jsonl
+  const md5 = crypto.createHash('md5').update(cwd).digest('hex');
+  const projectDir = path.join(os.homedir(), '.kimi', 'sessions', md5, sessionId);
+  const expectedFile = path.join(projectDir, 'wire.jsonl');
+  knownJsonlFiles.add(expectedFile);
+
+  const id = nextAgentIdRef.current++;
+  const folderName = isMultiRoot && cwd ? path.basename(cwd) : undefined;
+  const agent: AgentState = {
+    id,
+    sessionId,
+    terminalRef: terminal,
+    isExternal: false,
+    projectDir,
+    jsonlFile: expectedFile,
+    fileOffset: 0,
+    lineBuffer: '',
+    activeToolIds: new Set(),
+    activeToolStatuses: new Map(),
+    activeToolNames: new Map(),
+    activeSubagentToolIds: new Map(),
+    activeSubagentToolNames: new Map(),
+    backgroundAgentToolIds: new Set(),
+    isWaiting: false,
+    permissionSent: false,
+    hadToolsInTurn: false,
+    lastDataAt: 0,
+    linesProcessed: 0,
+    seenUnknownRecordTypes: new Set(),
+    folderName,
+    hookDelivered: false,
+    inputTokens: 0,
+    outputTokens: 0,
+    providerId: 'kimi',
+  };
+
+  agents.set(id, agent);
+  activeAgentIdRef.current = id;
+  persistAgents();
+  console.log(`[Pixel Agents] Terminal: Kimi Agent ${id} - created for terminal ${terminal.name}`);
+  webview?.postMessage({ type: 'agentCreated', id, folderName });
+
+  ensureProjectScan(
+    projectDir,
+    knownJsonlFiles,
+    projectScanTimerRef,
+    activeAgentIdRef,
+    nextAgentIdRef,
+    agents,
+    fileWatchers,
+    pollingTimers,
+    waitingTimers,
+    permissionTimers,
+    webview,
+    persistAgents,
+  );
+
+  // Poll for wire.jsonl to appear
+  let pollCount = 0;
+  console.log(`[Pixel Agents] Terminal: Kimi Agent ${id} - waiting for wire.jsonl at ${agent.jsonlFile}`);
+  const pollTimer = setInterval(() => {
+    pollCount++;
+    try {
+      if (fs.existsSync(agent.jsonlFile)) {
+        console.log(
+          `[Pixel Agents] Terminal: Kimi Agent ${id} - found wire.jsonl (after ${pollCount}s)`,
+        );
+        clearInterval(pollTimer);
+        jsonlPollTimers.delete(id);
+        startFileWatching(
+          id,
+          agent.jsonlFile,
+          agents,
+          fileWatchers,
+          pollingTimers,
+          waitingTimers,
+          permissionTimers,
+          webview,
+        );
+        readNewLines(id, agents, waitingTimers, permissionTimers, webview);
+      } else if (pollCount > 30) {
+        clearInterval(pollTimer);
+        jsonlPollTimers.delete(id);
+        console.warn(
+          `[Pixel Agents] Terminal: Kimi Agent ${id} - wire.jsonl not found after 30s. Expected: ${agent.jsonlFile}`,
+        );
       }
     } catch {
       /* file may not exist yet */

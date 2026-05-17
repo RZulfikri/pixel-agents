@@ -81,14 +81,24 @@ export class HookEventHandler {
   /** Pending external sessions waiting for a confirmation event (Stop, Notification, etc.). */
   private pendingExternalSessions = new Map<string, PendingExternalSession>();
 
+  private currentProvider: HookProvider | null = null;
+
   constructor(
     private agents: Map<number, AgentState>,
     private waitingTimers: Map<number, ReturnType<typeof setTimeout>>,
     private permissionTimers: Map<number, ReturnType<typeof setTimeout>>,
     private getWebview: () => vscode.Webview | undefined,
-    private provider: HookProvider,
+    private providers: Map<string, HookProvider>,
     private watchAllSessionsRef?: { current: boolean },
   ) {}
+
+  /** Active provider during handleEvent processing. */
+  private get provider(): HookProvider {
+    if (!this.currentProvider) {
+      throw new Error('[Pixel Agents] No provider is currently active');
+    }
+    return this.currentProvider;
+  }
 
   /** Merged set of tool names that spawn subagents (teammates + within-turn subagents
    *  when a team provider is attached, or the base HookProvider set otherwise). */
@@ -136,8 +146,23 @@ export class HookEventHandler {
    * @param event - The hook event payload from the CLI tool
    */
   handleEvent(_providerId: string, event: HookEvent): void {
+    const provider = this.providers.get(_providerId);
+    if (!provider) return;
+
+    // Temporarily set the active provider for this event (and any recursive calls).
+    const previousProvider = this.currentProvider;
+    this.currentProvider = provider;
+
+    try {
+      this.processEvent(_providerId, event);
+    } finally {
+      this.currentProvider = previousProvider;
+    }
+  }
+
+  private processEvent(_providerId: string, event: HookEvent): void {
     // ── Provider normalization boundary ───────────────────────────────────────
-    // All raw Claude-specific fields (tool_name, tool_input, agent_type, notification_type,
+    // All raw provider-specific fields (tool_name, tool_input, agent_type, notification_type,
     // reason, source) are extracted by provider.normalizeHookEvent. Downstream dispatch
     // uses the normalized AgentEvent.kind. Raw `event.*` reads are still allowed in a few
     // places for provider-specific metadata that AgentEvent doesn't capture (transcript_path,
@@ -157,8 +182,11 @@ export class HookEventHandler {
       const source = normEvent.source ?? 'unknown';
       // transcript_path and cwd are not yet on the normalized sessionStart event;
       // provider carries them in the raw payload until they're promoted.
-      const transcriptPath = event.transcript_path as string | undefined;
+      let transcriptPath = event.transcript_path as string | undefined;
       const cwd = event.cwd as string | undefined;
+      if (!transcriptPath && cwd && this.provider.resolveTranscriptPath) {
+        transcriptPath = this.provider.resolveTranscriptPath(event.session_id, cwd);
+      }
       const tracked = this.isTrackedSession(transcriptPath, cwd);
       if (debug && tracked)
         console.log(`[Pixel Agents] Hook: SessionStart(source=${source}, session=${sid}...)`);

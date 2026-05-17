@@ -5,14 +5,25 @@ import * as vscode from 'vscode';
 
 import type { HookEvent } from '../server/src/hookEventHandler.js';
 import { HookEventHandler } from '../server/src/hookEventHandler.js';
+import type { HookProvider } from '../server/src/provider.js';
 import {
-  installHooks,
-  uninstallHooks,
+  installHooks as installClaudeHooks,
+  uninstallHooks as uninstallClaudeHooks,
 } from '../server/src/providers/hook/claude/claudeHookInstaller.js';
-import { claudeProvider, copyHookScript } from '../server/src/providers/index.js';
+import {
+  installHooks as installKimiHooks,
+  uninstallHooks as uninstallKimiHooks,
+} from '../server/src/providers/hook/kimi/kimiHookInstaller.js';
+import {
+  claudeProvider,
+  copyClaudeHookScript,
+  copyKimiHookScript,
+  kimiProvider,
+} from '../server/src/providers/index.js';
 import { PixelAgentsServer } from '../server/src/server.js';
 import {
   getProjectDirPath,
+  launchKimiTerminal,
   launchNewTerminal,
   persistAgents,
   removeAgent,
@@ -107,6 +118,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   // ServerConfig is not stored as a field; use this.pixelAgentsServer?.getConfig() if needed.
   private hookEventHandler: HookEventHandler | null = null;
 
+  // Provider registry
+  private providers = new Map<string, HookProvider>([
+    ['claude', claudeProvider],
+    ['kimi', kimiProvider],
+  ]);
+
   constructor(private readonly context: vscode.ExtensionContext) {
     this.initHooks();
   }
@@ -129,16 +146,17 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       this.waitingTimers,
       this.permissionTimers,
       () => this.webview,
-      claudeProvider,
+      this.providers,
       this.watchAllSessions,
     );
 
-    // Register Claude's team provider (if present on the hook provider) with the file
-    // watcher module + transcriptParser, plus the teammate removal callback.
-    if (claudeProvider.team) {
-      setTeamProvider(claudeProvider.team);
+    // Register team providers and hook providers for all registered providers.
+    for (const provider of this.providers.values()) {
+      if (provider.team) {
+        setTeamProvider(provider.team);
+      }
+      setHookProvider(provider);
     }
-    setHookProvider(claudeProvider);
     setTeammateRemovalCallback((id) => this.removeTeammate(id, 'team-config'));
 
     this.hookEventHandler.setLifecycleCallbacks({
@@ -256,8 +274,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         const hooksEnabled = this.context.globalState.get<boolean>(GLOBAL_KEY_HOOKS_ENABLED, true);
         this.hooksEnabled.current = hooksEnabled;
         if (hooksEnabled) {
-          installHooks();
-          copyHookScript(this.context.extensionPath);
+          installClaudeHooks();
+          copyClaudeHookScript(this.context.extensionPath);
+          installKimiHooks();
+          copyKimiHookScript(this.context.extensionPath);
         }
         console.log(`[Pixel Agents] Server: ready on port ${config.port}`);
       })
@@ -359,6 +379,30 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             this.registerAgentHook(agent);
           }
         }
+      } else if (message.type === 'openKimi') {
+        const prevAgentIds = new Set(this.agents.keys());
+        await launchKimiTerminal(
+          this.nextAgentId,
+          this.nextTerminalIndex,
+          this.agents,
+          this.activeAgentId,
+          this.knownJsonlFiles,
+          this.fileWatchers,
+          this.pollingTimers,
+          this.waitingTimers,
+          this.permissionTimers,
+          this.jsonlPollTimers,
+          this.projectScanTimer,
+          this.webview,
+          this.persistAgents,
+          message.folderPath as string | undefined,
+        );
+        // Register newly created agent(s) with hook handler
+        for (const [id, agent] of this.agents) {
+          if (!prevAgentIds.has(id)) {
+            this.registerAgentHook(agent);
+          }
+        }
       } else if (message.type === 'focusAgent') {
         const agent = this.agents.get(message.id);
         if (agent) {
@@ -412,11 +456,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         this.context.globalState.update(GLOBAL_KEY_HOOKS_ENABLED, enabled);
         this.hooksEnabled.current = enabled;
         if (enabled) {
-          installHooks();
-          copyHookScript(this.context.extensionPath);
+          installClaudeHooks();
+          copyClaudeHookScript(this.context.extensionPath);
+          installKimiHooks();
+          copyKimiHookScript(this.context.extensionPath);
           console.log('[Pixel Agents] Hooks enabled by user');
         } else {
-          uninstallHooks();
+          uninstallClaudeHooks();
+          uninstallKimiHooks();
           console.log('[Pixel Agents] Hooks disabled by user');
         }
       } else if (message.type === 'setHooksInfoShown') {
