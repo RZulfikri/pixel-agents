@@ -6,6 +6,8 @@ import { ChangelogModal } from './components/ChangelogModal.js';
 import { DebugView } from './components/DebugView.js';
 import { EditActionBar } from './components/EditActionBar.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
+import { PixelDialogBox } from './components/PixelDialogBox.js';
+import { SessionSwitcher } from './components/SessionSwitcher.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { Tooltip } from './components/Tooltip.js';
 import { Modal } from './components/ui/Modal.js';
@@ -14,12 +16,16 @@ import { ZoomControls } from './components/ZoomControls.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard.js';
 import { useExtensionMessages } from './hooks/useExtensionMessages.js';
+import type { DialogMessage, SubagentCharacter } from './hooks/useSessionOffices.js';
+import { useSessionOffices } from './hooks/useSessionOffices.js';
 import { OfficeCanvas } from './office/components/OfficeCanvas.js';
 import { ToolOverlay } from './office/components/ToolOverlay.js';
 import { EditorState } from './office/editor/editorState.js';
 import { EditorToolbar } from './office/editor/EditorToolbar.js';
 import { OfficeState } from './office/engine/officeState.js';
+import type { LoadedAssetData } from './office/layout/furnitureCatalog.js';
 import { isRotatable } from './office/layout/furnitureCatalog.js';
+import type { ToolActivity } from './office/types.js';
 import { EditTool } from './office/types.js';
 import { isBrowserRuntime } from './runtime.js';
 import { vscode } from './vscodeApi.js';
@@ -35,12 +41,23 @@ function getOfficeState(): OfficeState {
   return officeStateRef.current;
 }
 
-function App() {
+function GlobalOfficeApp() {
   // Browser runtime (dev or static dist): dispatch mock messages after the
   // useExtensionMessages listener has been registered.
   useEffect(() => {
     if (isBrowserRuntime) {
-      void import('./browserMock.js').then(({ dispatchMockMessages }) => dispatchMockMessages());
+      void import('./browserMock.js').then(({ dispatchMockMessages }) => {
+        let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+        void import('./standaloneClient.js').then(({ initStandaloneClient }) => {
+          initStandaloneClient(() => {
+            if (fallbackTimer) clearTimeout(fallbackTimer);
+          });
+        });
+        dispatchMockMessages(true);
+        fallbackTimer = setTimeout(() => {
+          dispatchMockMessages(false);
+        }, 1500);
+      });
     }
   }, []);
 
@@ -73,7 +90,193 @@ function App() {
     hooksInfoShown,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
 
-  // Show migration notice once layout reset is detected
+  return (
+    <AppUI
+      editor={editor}
+      officeState={getOfficeState()}
+      agents={agents}
+      selectedAgent={selectedAgent}
+      agentTools={agentTools}
+      agentStatuses={agentStatuses}
+      subagentTools={subagentTools}
+      subagentCharacters={subagentCharacters}
+      dialogs={[]}
+      layoutReady={layoutReady}
+      layoutWasReset={layoutWasReset}
+      loadedAssets={loadedAssets}
+      workspaceFolders={workspaceFolders}
+      externalAssetDirectories={externalAssetDirectories}
+      lastSeenVersion={lastSeenVersion}
+      extensionVersion={extensionVersion}
+      watchAllSessions={watchAllSessions}
+      setWatchAllSessions={setWatchAllSessions}
+      alwaysShowLabels={alwaysShowLabels}
+      hooksEnabled={hooksEnabled}
+      setHooksEnabled={setHooksEnabled}
+      hooksInfoShown={hooksInfoShown}
+    />
+  );
+}
+
+function SessionOfficeApp() {
+  const sessionOffices = useSessionOffices();
+
+  // Sync global officeStateRef with active session's OfficeState
+  // so getOfficeState() returns the correct office for editor/keyboard hooks
+  useEffect(() => {
+    if (sessionOffices.officeState) {
+      officeStateRef.current = sessionOffices.officeState;
+    }
+  }, [sessionOffices.officeState]);
+
+  // Browser runtime: dispatch mock messages after listener registered
+  useEffect(() => {
+    void import('./browserMock.js').then(({ dispatchMockMessages }) => {
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+      void import('./standaloneClient.js').then(({ initStandaloneClient }) => {
+        initStandaloneClient(() => {
+          if (fallbackTimer) clearTimeout(fallbackTimer);
+        });
+      });
+      dispatchMockMessages(true);
+      fallbackTimer = setTimeout(() => {
+        dispatchMockMessages(false);
+      }, 1500);
+    });
+  }, []);
+
+  const editor = useEditorActions(getOfficeState, sessionOffices.editorState);
+
+  const {
+    offices,
+    activeSessionId,
+    setActiveSessionId,
+    officeState,
+    agents,
+    selectedAgent,
+    agentTools,
+    agentStatuses,
+    subagentCharacters,
+    dialogs,
+    agentName,
+    layoutReady,
+    layoutWasReset,
+    loadedAssets,
+    extensionVersion,
+    lastSeenVersion,
+  } = sessionOffices;
+
+  if (!layoutReady) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-bg text-text">
+        Loading sessions...
+      </div>
+    );
+  }
+
+  // If no sessions yet, show empty state but still render so SSE can connect
+  if (offices.size === 0 && !officeState) {
+    return (
+      <div className="w-full h-full flex items-center justify-center flex-col gap-4 bg-bg">
+        <div className="text-lg text-text">Belum ada sesi aktif</div>
+        <div className="text-sm text-text-muted">
+          Buka sesi Kimi baru untuk melihat kantor pixel
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full h-full flex">
+      <SessionSwitcher
+        offices={offices}
+        activeSessionId={activeSessionId}
+        onSelectSession={setActiveSessionId}
+      />
+      <div className="flex-1 relative overflow-hidden">
+        {officeState && (
+          <AppUI
+            editor={editor}
+            officeState={officeState}
+            agents={agents}
+            selectedAgent={selectedAgent}
+            agentTools={agentTools}
+            agentStatuses={agentStatuses}
+            subagentTools={{}}
+            subagentCharacters={subagentCharacters}
+            dialogs={dialogs}
+            agentName={agentName}
+            layoutReady={layoutReady}
+            layoutWasReset={layoutWasReset}
+            loadedAssets={loadedAssets}
+            workspaceFolders={[]}
+            externalAssetDirectories={[]}
+            lastSeenVersion={lastSeenVersion}
+            extensionVersion={extensionVersion}
+            watchAllSessions={false}
+            setWatchAllSessions={() => {}}
+            alwaysShowLabels={false}
+            hooksEnabled={true}
+            setHooksEnabled={() => {}}
+            hooksInfoShown={true}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface AppUIProps {
+  editor: ReturnType<typeof useEditorActions>;
+  officeState: OfficeState;
+  agents: number[];
+  selectedAgent: number | null;
+  agentTools: Record<number, ToolActivity[]>;
+  agentStatuses: Record<number, string>;
+  subagentTools: Record<number, Record<string, ToolActivity[]>>;
+  subagentCharacters: SubagentCharacter[];
+  dialogs: DialogMessage[];
+  agentName?: string;
+  layoutReady: boolean;
+  layoutWasReset: boolean;
+  loadedAssets?: LoadedAssetData;
+  workspaceFolders: { name: string; path: string }[];
+  externalAssetDirectories: string[];
+  lastSeenVersion: string;
+  extensionVersion: string;
+  watchAllSessions: boolean;
+  setWatchAllSessions: (v: boolean) => void;
+  alwaysShowLabels: boolean;
+  hooksEnabled: boolean;
+  setHooksEnabled: (v: boolean) => void;
+  hooksInfoShown: boolean;
+}
+
+function AppUI({
+  editor,
+  officeState,
+  agents,
+  selectedAgent,
+  agentTools,
+  agentStatuses,
+  subagentTools,
+  subagentCharacters,
+  dialogs,
+  agentName,
+  layoutReady,
+  layoutWasReset,
+  loadedAssets,
+  workspaceFolders,
+  externalAssetDirectories,
+  lastSeenVersion,
+  extensionVersion,
+  watchAllSessions,
+  setWatchAllSessions,
+  alwaysShowLabels,
+  hooksEnabled,
+  setHooksEnabled,
+  hooksInfoShown,
+}: AppUIProps) {
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
   const showMigrationNotice = layoutWasReset && !migrationNoticeDismissed;
 
@@ -95,7 +298,6 @@ function App() {
     vscode.postMessage({ type: 'setLastSeenVersion', version: currentMajorMinor });
   }, [currentMajorMinor]);
 
-  // Sync alwaysShowOverlay from persisted settings
   useEffect(() => {
     setAlwaysShowOverlay(alwaysShowLabels);
   }, [alwaysShowLabels]);
@@ -133,19 +335,14 @@ function App() {
   }, []);
 
   const handleClick = useCallback((agentId: number) => {
-    // If clicked agent is a sub-agent, focus the parent's terminal instead
     const os = getOfficeState();
     const meta = os.subagentMeta.get(agentId);
     const focusId = meta ? meta.parentAgentId : agentId;
     vscode.postMessage({ type: 'focusAgent', id: focusId });
   }, []);
 
-  const officeState = getOfficeState();
-
-  // Force dependency on editorTickForKeyboard to propagate keyboard-triggered re-renders
   void editorTickForKeyboard;
 
-  // Show "Press R to rotate" hint when a rotatable item is selected or being placed
   const showRotateHint =
     editor.isEditMode &&
     (() => {
@@ -191,7 +388,6 @@ function App() {
         <>
           <ZoomControls zoom={editor.zoom} onZoomChange={editor.handleZoomChange} />
 
-          {/* Vignette overlay */}
           <div
             className="absolute inset-0 pointer-events-none"
             style={{ background: 'var(--vignette)' }}
@@ -261,7 +457,6 @@ function App() {
         />
       )}
 
-      {/* Hooks first-run tooltip */}
       {!hooksInfoShown && !hooksTooltipDismissed && (
         <Tooltip
           title="Instant Detection Active"
@@ -287,7 +482,6 @@ function App() {
         </Tooltip>
       )}
 
-      {/* Hooks info modal */}
       <Modal
         isOpen={isHooksInfoOpen}
         onClose={() => setIsHooksInfoOpen(false)}
@@ -318,6 +512,8 @@ function App() {
           </p>
         </div>
       </Modal>
+
+      <PixelDialogBox agentName={agentName} dialogs={dialogs} />
 
       <BottomToolbar
         isEditMode={editor.isEditMode}
@@ -368,6 +564,13 @@ function App() {
       )}
     </div>
   );
+}
+
+function App() {
+  if (isBrowserRuntime) {
+    return <SessionOfficeApp />;
+  }
+  return <GlobalOfficeApp />;
 }
 
 export default App;

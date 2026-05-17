@@ -223,6 +223,16 @@ export function useExtensionMessages(
             folderName: folderNames[id],
           });
         }
+        // If layout is already loaded, add agents immediately
+        if (layoutReadyRef.current) {
+          for (const p of pendingAgents) {
+            os.addAgent(p.id, p.palette, p.hueShift, p.seatId, true, p.folderName);
+          }
+          pendingAgents = [];
+          if (os.characters.size > 0) {
+            saveAgentSeats(os);
+          }
+        }
         setAgents((prev) => {
           const ids = new Set(prev);
           const merged = [...prev];

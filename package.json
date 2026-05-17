@@ -61,6 +61,7 @@
     "prepare": "husky",
     "lint": "eslint src server shared && cd webview-ui && eslint .",
     "lint:fix": "eslint src server shared --fix && cd webview-ui && eslint . --fix",
+    "standalone": "tsx server/src/standalone.ts",
     "import-tileset": "tsx scripts/import-tileset-cli.ts",
     "format": "prettier --write \"src/**/*.ts\" \"server/**/*.ts\" \"shared/**/*.ts\" \"webview-ui/src/**/*.{ts,tsx,css}\" \"*.{js,mjs}\" \"webview-ui/*.{js,ts}\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"server/**/*.ts\" \"shared/**/*.ts\" \"webview-ui/src/**/*.{ts,tsx,css}\" \"*.{js,mjs}\" \"webview-ui/*.{js,ts}\"",
